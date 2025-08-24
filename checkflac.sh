@@ -251,6 +251,14 @@ else
   step_15_16="0"
   step_16_17="0"
   step_17_18="0"
+  
+  # Check for complete absence of high-frequency content (strong lossy indicator)
+  if awk -v f15="$f15_num" -v f16="$f16_num" -v f17="$f17_num" -v f18="$f18_num" \
+         -v f20="$f20_num" -v ultra="$ultra_num" \
+         'BEGIN{exit !(f15 < -99 && f16 < -99 && f17 < -99 && f18 < -99 && f20 < -99 && ultra < -99)}' 2>/dev/null; then
+    suspicious_count=$((suspicious_count + 1))
+    reasons+=("Complete absence of high-frequency content (strong lossy transcode indicator)")
+  fi
 fi
 
 # Check for over-compression
