@@ -90,23 +90,13 @@ get_rms() {
 # ----- Enhanced Spectral Analysis for Filter Detection -----
 echo "Performing detailed spectral analysis..."
 
-# Detailed frequency bands to detect low-pass filtering
-rms_mid=$(get_rms "bandpass=f=8000:width_type=h:width=8000" "mid frequencies (4-12kHz)")
-rms_14k=$(get_rms "bandpass=f=14000:width_type=h:width=1000" "14kHz band")
-rms_15k=$(get_rms "bandpass=f=15000:width_type=h:width=1000" "15kHz band")
-rms_16k=$(get_rms "bandpass=f=16000:width_type=h:width=1000" "16kHz band")
-rms_17k=$(get_rms "bandpass=f=17000:width_type=h:width=1000" "17kHz band")
-rms_18k=$(get_rms "bandpass=f=18000:width_type=h:width=1000" "18kHz band")
-rms_19k=$(get_rms "bandpass=f=19000:width_type=h:width=1000" "19kHz band")
-rms_20k=$(get_rms "bandpass=f=20000:width_type=h:width=1000" "20kHz band")
+# Improved frequency band analysis using ranges (like the reference script)
+# Measure frequency ranges rather than specific frequencies
+rms_mid=$(get_rms "highpass=f=2000,lowpass=f=4000" "mid frequencies (2-4kHz)")
+rms_high1=$(get_rms "highpass=f=10000,lowpass=f=14000" "high frequencies (10-14kHz)")
+rms_high2=$(get_rms "highpass=f=16000,lowpass=f=20000" "very high frequencies (16-20kHz)")
 
-# Check specific cutoff frequencies common in filtered transcodes
-rms_above_15k=$(get_rms "highpass=f=15500" "content above 15.5kHz")
-rms_above_16k=$(get_rms "highpass=f=16500" "content above 16.5kHz")
-rms_above_18k=$(get_rms "highpass=f=18500" "content above 18.5kHz")
-rms_above_20k=$(get_rms "highpass=f=20500" "content above 20.5kHz")
-
-# Ultrasonic check
+# Ultrasonic check (adapted for sample rate)
 ultra_freq=20000
 if (( sample_rate >= 48000 )); then
   ultra_freq=22000
@@ -168,19 +158,13 @@ echo "Computing detection results..."
 
 # Convert string values to numbers for comparison
 mid_num=$(echo "$rms_mid" | tr -d '\n\r' | awk '{print ($1+0)}')
-f14_num=$(echo "$rms_14k" | tr -d '\n\r' | awk '{print ($1+0)}')
-f15_num=$(echo "$rms_15k" | tr -d '\n\r' | awk '{print ($1+0)}')
-f16_num=$(echo "$rms_16k" | tr -d '\n\r' | awk '{print ($1+0)}')
-f17_num=$(echo "$rms_17k" | tr -d '\n\r' | awk '{print ($1+0)}')
-f18_num=$(echo "$rms_18k" | tr -d '\n\r' | awk '{print ($1+0)}')
-f19_num=$(echo "$rms_19k" | tr -d '\n\r' | awk '{print ($1+0)}')
-f20_num=$(echo "$rms_20k" | tr -d '\n\r' | awk '{print ($1+0)}')
-
-above15_num=$(echo "$rms_above_15k" | tr -d '\n\r' | awk '{print ($1+0)}')
-above16_num=$(echo "$rms_above_16k" | tr -d '\n\r' | awk '{print ($1+0)}')
-above18_num=$(echo "$rms_above_18k" | tr -d '\n\r' | awk '{print ($1+0)}')
-above20_num=$(echo "$rms_above_20k" | tr -d '\n\r' | awk '{print ($1+0)}')
+high1_num=$(echo "$rms_high1" | tr -d '\n\r' | awk '{print ($1+0)}')
+high2_num=$(echo "$rms_high2" | tr -d '\n\r' | awk '{print ($1+0)}')
 ultra_num=$(echo "$rms_ultra" | tr -d '\n\r' | awk '{print ($1+0)}')
+
+# Calculate gaps between frequency bands (like the reference script)
+gap_high1=$(awk -v mid="$mid_num" -v high1="$high1_num" 'BEGIN{printf "%.2f", mid-high1}')
+gap_high2=$(awk -v mid="$mid_num" -v high2="$high2_num" 'BEGIN{printf "%.2f", mid-high2}')
 
 peak_num=$(echo "$peak_level" | tr -d '\n\r' | awk '{print ($1+0)}')
 rms_num=$(echo "$rms_overall" | tr -d '\n\r' | awk '{print ($1+0)}')
@@ -192,8 +176,8 @@ reasons=()
 
 # Check if we have meaningful frequency data (not all -100.0)
 has_meaningful_data=false
-if awk -v f15="$f15_num" -v f16="$f16_num" -v f17="$f17_num" -v f18="$f18_num" \
-       'BEGIN{exit !(f15 > -99 || f16 > -99 || f17 > -99 || f18 > -99)}' 2>/dev/null; then
+if awk -v mid="$mid_num" -v high1="$high1_num" -v high2="$high2_num" \
+       'BEGIN{exit !(mid > -99 || high1 > -99 || high2 > -99)}' 2>/dev/null; then
   has_meaningful_data=true
 fi
 
@@ -201,61 +185,26 @@ fi
 
 # Only run frequency-based detection if we have meaningful data
 if [[ "$has_meaningful_data" == "true" ]]; then
-  # Check for sharp low-pass filter cutoffs (common trick to hide lossy artifacts)
-  # 15-16kHz cutoff (filtered MP3 128kbps signature)
-  if awk -v f15="$f15_num" -v above15="$above15_num" 'BEGIN{exit (f15-above15 < 25 || above15 > -80)}' 2>/dev/null; then
+  # Improved detection using frequency gaps (like the reference script)
+  # Check for lossy compression patterns: high bands heavily attenuated relative to mids
+  
+  # Strong lossy indicator: high bands are heavily attenuated (18-22dB gaps)
+  if awk -v g1="$gap_high1" -v g2="$gap_high2" 'BEGIN{exit (g1>=18 || g2>=22)}' 2>/dev/null; then
     suspicious_count=$((suspicious_count + 1))
-    reasons+=("Sharp 15-16kHz low-pass filter detected (${f15_num} vs ${above15_num} dBFS)")
+    reasons+=("High-frequency bands heavily attenuated (${gap_high1}dB, ${gap_high2}dB gaps - classic lossy compression)")
   fi
-
-  # 16-17kHz cutoff (filtered MP3 160-192kbps signature)
-  if awk -v f16="$f16_num" -v above16="$above16_num" 'BEGIN{exit (f16-above16 < 25 || above16 > -75)}' 2>/dev/null; then
-    suspicious_count=$((suspicious_count + 1))
-    reasons+=("Sharp 16-17kHz low-pass filter detected (${f16_num} vs ${above16_num} dBFS)")
-  fi
-
-  # 18-19kHz cutoff (filtered high-quality MP3/AAC)
-  if awk -v f18="$f18_num" -v above18="$above18_num" 'BEGIN{exit (f18-above18 < 20 || above18 > -70)}' 2>/dev/null; then
-    suspicious_count=$((suspicious_count + 1))
-    reasons+=("Sharp 18-19kHz low-pass filter detected (${f18_num} vs ${above18_num} dBFS)")
-  fi
-
-  # 20kHz+ cutoff (filtered to hide near-Nyquist artifacts)
-  if awk -v f20="$f20_num" -v above20="$above20_num" 'BEGIN{exit (f20-above20 < 15 || above20 > -65)}' 2>/dev/null; then
-    suspicious_count=$((suspicious_count + 1))
-    reasons+=("Sharp 20kHz+ low-pass filter detected (${f20_num} vs ${above20_num} dBFS)")
-  fi
-
-  # Check for unnatural frequency progression (sign of digital filtering)
-  # Natural audio should have gradual rolloff, not step-like drops
-  step_15_16=$(awk -v f15="$f15_num" -v f16="$f16_num" 'BEGIN{print (f15-f16)}' 2>/dev/null || echo "0")
-  step_16_17=$(awk -v f16="$f16_num" -v f17="$f17_num" 'BEGIN{print (f16-f17)}' 2>/dev/null || echo "0")
-  step_17_18=$(awk -v f17="$f17_num" -v f18="$f18_num" 'BEGIN{print (f17-f18)}' 2>/dev/null || echo "0")
-
-  # Only flag if we have meaningful frequency data and significant steps
-  if awk -v f15="$f15_num" -v f16="$f16_num" -v f17="$f17_num" -v f18="$f18_num" \
-         -v s1="$step_15_16" -v s2="$step_16_17" \
-         'BEGIN{exit (f15 > -99 && f16 > -99 && f17 > -99 && f18 > -99 && (s1 > 15 || s2 > 15))}' 2>/dev/null; then
-    suspicious_count=$((suspicious_count + 1))
-    reasons+=("Unnatural frequency steps indicate digital filtering (${step_15_16}dB, ${step_16_17}dB drops)")
-  fi
-
-  # Check for missing ultrasonic content (only if we have meaningful data)
-  if awk -v u="$ultra_num" -v f15="$f15_num" -v f16="$f16_num" \
-         'BEGIN{exit (f15 > -99 && f16 > -99 && u > -70)}' 2>/dev/null; then
+  
+  # Check for missing ultrasonic content
+  if awk -v u="$ultra_num" -v mid="$mid_num" -v high1="$high1_num" \
+         'BEGIN{exit (mid > -99 && high1 > -99 && u > -70)}' 2>/dev/null; then
     suspicious_count=$((suspicious_count + 1))
     reasons+=("No ultrasonic content above ${ultra_freq}Hz (${ultra_num} dBFS)")
   fi
 else
-  # Initialize step variables for display even when no meaningful data
-  step_15_16="0"
-  step_16_17="0"
-  step_17_18="0"
-  
   # Check for complete absence of high-frequency content (strong lossy indicator)
-  if awk -v f15="$f15_num" -v f16="$f16_num" -v f17="$f17_num" -v f18="$f18_num" \
-         -v f20="$f20_num" -v ultra="$ultra_num" \
-         'BEGIN{exit !(f15 < -99 && f16 < -99 && f17 < -99 && f18 < -99 && f20 < -99 && ultra < -99)}' 2>/dev/null; then
+  if awk -v mid="$mid_num" -v high1="$high1_num" -v high2="$high2_num" \
+         -v ultra="$ultra_num" \
+         'BEGIN{exit !(mid < -99 && high1 < -99 && high2 < -99 && ultra < -99)}' 2>/dev/null; then
     suspicious_count=$((suspicious_count + 1))
     reasons+=("Complete absence of high-frequency content (strong lossy transcode indicator)")
   fi
@@ -348,26 +297,14 @@ echo "=== DETAILED FREQUENCY ANALYSIS =================="
 echo "File Format: ${codec} ${sample_rate}Hz/${bit_depth}-bit ${channels}-channel"
 echo
 echo "Frequency Band Analysis (dBFS):"
-echo "  Mid frequencies (4-12kHz):  ${rms_mid}"
-echo "  14kHz band:                 ${rms_14k}"
-echo "  15kHz band:                 ${rms_15k}"
-echo "  16kHz band:                 ${rms_16k}"
-echo "  17kHz band:                 ${rms_17k}"
-echo "  18kHz band:                 ${rms_18k}"
-echo "  19kHz band:                 ${rms_19k}"
-echo "  20kHz band:                 ${rms_20k}"
-echo
-echo "High-Frequency Cutoff Analysis:"
-echo "  Content above 15.5kHz:      ${rms_above_15k}"
-echo "  Content above 16.5kHz:      ${rms_above_16k}"
-echo "  Content above 18.5kHz:      ${rms_above_18k}"
-echo "  Content above 20.5kHz:      ${rms_above_20k}"
+echo "  Mid frequencies (2-4kHz):   ${rms_mid}"
+echo "  High frequencies (10-14kHz): ${rms_high1}"
+echo "  Very high frequencies (16-20kHz): ${rms_high2}"
 echo "  Ultrasonic (>${ultra_freq}Hz):      ${rms_ultra}"
 echo
-echo "Filter Detection Metrics:"
-echo "  15→16kHz step:              ${step_15_16} dB"
-echo "  16→17kHz step:              ${step_16_17} dB"
-echo "  17→18kHz step:              ${step_17_18} dB"
+echo "Frequency Gap Analysis:"
+echo "  Mid → High (10-14kHz):      ${gap_high1} dB"
+echo "  Mid → Very High (16-20kHz): ${gap_high2} dB"
 echo
 echo "Dynamic Range:"
 echo "  Peak level:                 ${peak_level} dBFS"
