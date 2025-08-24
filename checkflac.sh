@@ -289,11 +289,32 @@ fi
 # ----- Final verdict (updated for more detection methods) -----
 verdict="AUTHENTIC LOSSLESS"
 confidence="HIGH"
-if (( suspicious_count == 1 )); then
-  verdict="LIKELY AUTHENTIC LOSSLESS"
+
+# Check for the strongest lossy indicators first
+has_strong_lossy_indicator=false
+for reason in "${reasons[@]}"; do
+  if [[ "$reason" == *"Complete absence of high-frequency content"* ]]; then
+    has_strong_lossy_indicator=true
+    break
+  fi
+done
+
+# Special handling for high sample rate files (96kHz+)
+# These files might have different frequency characteristics
+if (( sample_rate >= 96000 )) && [[ "$has_strong_lossy_indicator" == "true" ]]; then
+  # For 96kHz+ files, be more cautious about frequency analysis
+  # The bandpass filters might not work properly with high sample rates
+  verdict="POSSIBLE LOSSY TRANSCODE"
+  confidence="LOW"
+elif [[ "$has_strong_lossy_indicator" == "true" ]]; then
+  # Complete absence of high-frequency content is a very strong indicator for standard sample rates
+  verdict="LIKELY LOSSY TRANSCODE"
+  confidence="HIGH"
+elif (( suspicious_count == 1 )); then
+  verdict="POSSIBLE LOSSY TRANSCODE"
   confidence="MEDIUM"
 elif (( suspicious_count == 2 )); then
-  verdict="POSSIBLE LOSSY TRANSCODE"
+  verdict="LIKELY LOSSY TRANSCODE"
   confidence="MEDIUM"
 elif (( suspicious_count >= 3 )); then
   verdict="LIKELY LOSSY TRANSCODE"
@@ -309,7 +330,10 @@ if [[ "${2:-}" == "--spectrogram" ]] || (( dur_int < 300 )); then
   echo "Generating spectrogram..."
   if have sox; then
     echo "Using SoX for high-quality spectrogram..."
-    timeout 60s sox "$f" -n remix - spectrogram -o "$spec_file" -x 1200 -y 600 -z 120 -l -t "$f" 2>/dev/null || echo "SoX spectrogram failed or timed out"
+    timeout 60s sox "$f" -n remix - spectrogram -o "$spec_file" -x 1200 -y 600 -z 120 -l -t "$f" 2>/dev/null || {
+      echo "SoX spectrogram failed, trying FFmpeg..."
+      timeout 60s ffmpeg -v error -y -i "$f" -lavfi "showspectrumpic=s=1200x600:legend=1:scale=log" "$spec_file" 2>/dev/null || echo "Both SoX and FFmpeg spectrograms failed"
+    }
   else
     echo "Using FFmpeg for spectrogram..."
     timeout 60s ffmpeg -v error -y -i "$f" -lavfi "showspectrumpic=s=1200x600:legend=1:scale=log" "$spec_file" 2>/dev/null || echo "FFmpeg spectrogram failed or timed out"
